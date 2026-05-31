@@ -72,7 +72,22 @@
     }
     #undo-btn:hover    { background: rgba(200,60,60,0.8); }
     #undo-btn:disabled { opacity: 0.35; cursor: default; }
-    /* Highlight canvas khi đang kéo vào */
+    /* Mode toggle button */
+    #mode-btn {
+      background: rgba(255,255,255,0.10); color: #fff;
+      border: 1px solid rgba(255,255,255,0.35); border-radius: 6px;
+      padding: 7px 11px; cursor: pointer; font-size: 12px;
+      margin-top: 2px; transition: background 0.15s, border-color 0.15s;
+      width: 100%;
+    }
+    #mode-btn.edit-active {
+      background: rgba(80,180,80,0.35); border-color: #66ff66; color: #ccffcc;
+    }
+    #mode-btn:hover { background: rgba(255,255,255,0.2); }
+    /* Cursor khi edit mode */
+    body.edit-mode #canvas-container { cursor: grab; }
+    body.edit-mode #canvas-container.obj-hover { cursor: move; }
+    /* Highlight drop zone khi đang kéo vào canvas */
     #canvas-container.drop-active { outline: 3px dashed #f0c040; }
   </style>
 </head>
@@ -121,6 +136,7 @@
   <div class="pal-item" data-type="fish-pond"  draggable="true">🐟 Bể cá</div>
   <div class="pal-item" data-type="gate"       draggable="true">🚧 Cổng</div>
   <div class="pal-item" data-type="pillar"     draggable="true">🏛 Cột trụ</div>
+  <button id="mode-btn" onclick="toggleEditMode()">✏️ Chỉnh sửa</button>
   <button id="undo-btn" onclick="undoLast()" disabled>↩ Hoàn tác</button>
 </div>
 
@@ -177,26 +193,36 @@ controls.dampingFactor = 0.08;
 // ── Build scene từ config ─────────────────────────────────────────────────
 const { cx, cz } = buildScene(scene, config);
 
-// ── Palette drag-and-drop ─────────────────────────────────────────────────
-const placedStack = [];
-const undoBtn     = document.getElementById('undo-btn');
-const container   = document.getElementById('canvas-container');
+// ── Palette drag-and-drop + Edit mode + localStorage ─────────────────────
+const STORAGE_KEY  = 'swh_placed_items';
+const placedItems  = [];           // [{type, group}]
+const undoBtn      = document.getElementById('undo-btn');
+const modeBtn      = document.getElementById('mode-btn');
+const container    = document.getElementById('canvas-container');
+const raycaster    = new THREE.Raycaster();
+const groundPlane  = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-let dragType = null;
+// ── localStorage helpers ───────────────────────────────────────────────────
+function saveItems() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(
+    placedItems.map(({ type, group: g }) =>
+      ({ type, x: g.position.x, z: g.position.z }))
+  ));
+}
 
-document.querySelectorAll('.pal-item').forEach(el => {
-  el.addEventListener('dragstart', e => {
-    dragType = el.dataset.type;
-    e.dataTransfer.effectAllowed = 'copy';
-    el.classList.add('dragging');
-  });
-  el.addEventListener('dragend', () => el.classList.remove('dragging'));
-});
+function loadItems() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    JSON.parse(raw).forEach(({ type, x, z }) => {
+      const g = placeObject(scene, type, x, z);
+      if (g) placedItems.push({ type, group: g });
+    });
+    undoBtn.disabled = placedItems.length === 0;
+  } catch (_) {}
+}
 
-// Raycaster chiếu tia từ màn hình xuống mặt phẳng y = 0
-const raycaster   = new THREE.Raycaster();
-const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-
+// ── Screen → world (y=0 plane) ────────────────────────────────────────────
 function screenToWorld(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect();
   const ndc  = new THREE.Vector2(
@@ -207,6 +233,108 @@ function screenToWorld(clientX, clientY) {
   const hit = new THREE.Vector3();
   return raycaster.ray.intersectPlane(groundPlane, hit) ? hit : null;
 }
+
+// ── Tìm placed group dưới con trỏ ────────────────────────────────────────
+function meshesOfPlaced() {
+  const out = [];
+  placedItems.forEach(({ group: g }) =>
+    g.traverse(c => { if (c.isMesh) out.push(c); }));
+  return out;
+}
+
+function ownerGroup(mesh) {
+  let p = mesh;
+  while (p) {
+    if (placedItems.some(it => it.group === p)) return p;
+    p = p.parent;
+  }
+  return null;
+}
+
+function hitPlacedGroup(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    ((clientY - rect.top)  / rect.height) * -2 + 1
+  ), camera);
+  const hits = raycaster.intersectObjects(meshesOfPlaced(), false);
+  return hits.length > 0 ? ownerGroup(hits[0].object) : null;
+}
+
+// ── Highlight khi hover / drag ────────────────────────────────────────────
+let highlighted = null;
+function setHighlight(group, on) {
+  if (!group) return;
+  group.traverse(c => {
+    if (c.isMesh && c.material) c.material.emissive?.setHex(on ? 0x2a2a00 : 0x000000);
+  });
+}
+
+// ── Edit / View mode ───────────────────────────────────────────────────────
+let editMode = false;
+
+window.toggleEditMode = function() {
+  editMode = !editMode;
+  controls.enabled = !editMode;
+  modeBtn.textContent   = editMode ? '👁 Xem (view)' : '✏️ Chỉnh sửa';
+  modeBtn.classList.toggle('edit-active', editMode);
+  document.body.classList.toggle('edit-mode', editMode);
+  document.querySelector('.pal-hint').textContent =
+    editMode ? 'Kéo item trên scene để di chuyển' : 'Kéo item từ palette xuống đất';
+  if (!editMode && highlighted) {
+    setHighlight(highlighted, false); highlighted = null;
+  }
+};
+
+// ── Pointer events: kéo object đã đặt (edit mode) ─────────────────────────
+let draggingGroup = null;
+
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!editMode) return;
+  if (draggingGroup) {
+    const pos = screenToWorld(e.clientX, e.clientY);
+    if (pos) draggingGroup.position.set(pos.x, 0, pos.z);
+    return;
+  }
+  const g = hitPlacedGroup(e.clientX, e.clientY);
+  if (g !== highlighted) {
+    setHighlight(highlighted, false);
+    setHighlight(g, true);
+    highlighted = g;
+    container.classList.toggle('obj-hover', !!g);
+  }
+});
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!editMode || e.button !== 0) return;
+  const g = hitPlacedGroup(e.clientX, e.clientY);
+  if (!g) return;
+  e.stopPropagation();
+  renderer.domElement.setPointerCapture(e.pointerId);
+  draggingGroup = g;
+  setHighlight(g, true);
+  container.style.cursor = 'grabbing';
+});
+
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!draggingGroup) return;
+  setHighlight(draggingGroup, true);  // keep highlight until mouse moves away
+  draggingGroup = null;
+  container.style.cursor = '';
+  saveItems();
+});
+
+// ── HTML Drag-drop từ palette (view mode hoặc luôn) ───────────────────────
+let dragType = null;
+
+document.querySelectorAll('.pal-item').forEach(el => {
+  el.addEventListener('dragstart', e => {
+    dragType = el.dataset.type;
+    e.dataTransfer.effectAllowed = 'copy';
+    el.classList.add('dragging');
+  });
+  el.addEventListener('dragend', () => el.classList.remove('dragging'));
+});
 
 renderer.domElement.addEventListener('dragover', e => {
   e.preventDefault();
@@ -223,20 +351,26 @@ renderer.domElement.addEventListener('drop', e => {
   if (!dragType) return;
   const pos = screenToWorld(e.clientX, e.clientY);
   if (pos) {
-    const obj = placeObject(scene, dragType, pos.x, pos.z);
-    if (obj) {
-      placedStack.push(obj);
+    const g = placeObject(scene, dragType, pos.x, pos.z);
+    if (g) {
+      placedItems.push({ type: dragType, group: g });
       undoBtn.disabled = false;
+      saveItems();
     }
   }
   dragType = null;
 });
 
+// ── Undo ──────────────────────────────────────────────────────────────────
 window.undoLast = function() {
-  const obj = placedStack.pop();
-  if (obj) scene.remove(obj);
-  undoBtn.disabled = placedStack.length === 0;
+  const item = placedItems.pop();
+  if (item) scene.remove(item.group);
+  undoBtn.disabled = placedItems.length === 0;
+  saveItems();
 };
+
+// ── Load saved items từ localStorage ─────────────────────────────────────
+loadItems();
 
 // Đặt camera ban đầu (nhìn phối cảnh)
 camera.position.set(cx + 12, 18, cz + 18);
