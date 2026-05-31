@@ -43,6 +43,37 @@
       transition: background 0.2s;
     }
     #view-btns button:hover { background: rgba(240,192,64,0.3); border-color: #f0c040; }
+
+    /* ── Palette kéo thả ── */
+    #palette {
+      position: absolute; top: 50%; right: 10px; transform: translateY(-50%);
+      background: rgba(0,0,0,0.82); color: #fff;
+      padding: 12px 14px; border-radius: 8px; font-size: 12px;
+      border: 1px solid rgba(255,255,255,0.2);
+      display: flex; flex-direction: column; gap: 6px;
+      min-width: 155px; user-select: none; z-index: 10;
+    }
+    #palette h4 { color: #f0c040; margin-bottom: 2px; text-align: center; font-size: 13px; }
+    #palette .pal-hint { color: #aaa; font-size: 11px; text-align: center; margin-bottom: 4px; }
+    .pal-item {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 6px; padding: 7px 11px; cursor: grab;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .pal-item:hover  { background: rgba(240,192,64,0.22); border-color: #f0c040; }
+    .pal-item:active { cursor: grabbing; }
+    .pal-item.dragging { opacity: 0.45; }
+    #undo-btn {
+      background: rgba(180,40,40,0.5); color: #fff;
+      border: 1px solid #993333; border-radius: 6px;
+      padding: 7px 11px; cursor: pointer; font-size: 12px;
+      margin-top: 4px; transition: background 0.15s;
+    }
+    #undo-btn:hover    { background: rgba(200,60,60,0.8); }
+    #undo-btn:disabled { opacity: 0.35; cursor: default; }
+    /* Highlight canvas khi đang kéo vào */
+    #canvas-container.drop-active { outline: 3px dashed #f0c040; }
   </style>
 </head>
 <body>
@@ -82,6 +113,17 @@
   <div class="leg-item"><div class="leg-color" style="background:#88ccff; opacity:0.6"></div> Cửa sổ</div>
 </div>
 
+<div id="palette">
+  <h4>🪄 Kéo thả vào scene</h4>
+  <div class="pal-hint">Kéo item xuống mảnh đất</div>
+  <div class="pal-item" data-type="tree-tall"  draggable="true">🌲 Cây cao (4 m)</div>
+  <div class="pal-item" data-type="tree-short" draggable="true">🌿 Cây thấp (1 m)</div>
+  <div class="pal-item" data-type="fish-pond"  draggable="true">🐟 Bể cá</div>
+  <div class="pal-item" data-type="gate"       draggable="true">🚧 Cổng</div>
+  <div class="pal-item" data-type="pillar"     draggable="true">🏛 Cột trụ</div>
+  <button id="undo-btn" onclick="undoLast()" disabled>↩ Hoàn tác</button>
+</div>
+
 <div id="controls">
   <h4>🖱️ Điều khiển</h4>
   Chuột trái: Xoay<br/>
@@ -109,7 +151,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { config }        from './config.js';
-import { buildScene }    from './builder.js';
+import { buildScene, placeObject } from './builder.js';
 
 // ── Scene ──────────────────────────────────────────────────────────────────
 const scene = new THREE.Scene();
@@ -134,6 +176,67 @@ controls.dampingFactor = 0.08;
 
 // ── Build scene từ config ─────────────────────────────────────────────────
 const { cx, cz } = buildScene(scene, config);
+
+// ── Palette drag-and-drop ─────────────────────────────────────────────────
+const placedStack = [];
+const undoBtn     = document.getElementById('undo-btn');
+const container   = document.getElementById('canvas-container');
+
+let dragType = null;
+
+document.querySelectorAll('.pal-item').forEach(el => {
+  el.addEventListener('dragstart', e => {
+    dragType = el.dataset.type;
+    e.dataTransfer.effectAllowed = 'copy';
+    el.classList.add('dragging');
+  });
+  el.addEventListener('dragend', () => el.classList.remove('dragging'));
+});
+
+// Raycaster chiếu tia từ màn hình xuống mặt phẳng y = 0
+const raycaster   = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+function screenToWorld(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const ndc  = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width)  *  2 - 1,
+    ((clientY - rect.top)  / rect.height) * -2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hit = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(groundPlane, hit) ? hit : null;
+}
+
+renderer.domElement.addEventListener('dragover', e => {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  container.classList.add('drop-active');
+});
+
+renderer.domElement.addEventListener('dragleave', () =>
+  container.classList.remove('drop-active'));
+
+renderer.domElement.addEventListener('drop', e => {
+  e.preventDefault();
+  container.classList.remove('drop-active');
+  if (!dragType) return;
+  const pos = screenToWorld(e.clientX, e.clientY);
+  if (pos) {
+    const obj = placeObject(scene, dragType, pos.x, pos.z);
+    if (obj) {
+      placedStack.push(obj);
+      undoBtn.disabled = false;
+    }
+  }
+  dragType = null;
+});
+
+window.undoLast = function() {
+  const obj = placedStack.pop();
+  if (obj) scene.remove(obj);
+  undoBtn.disabled = placedStack.length === 0;
+};
 
 // Đặt camera ban đầu (nhìn phối cảnh)
 camera.position.set(cx + 12, 18, cz + 18);

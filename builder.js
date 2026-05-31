@@ -251,6 +251,100 @@ function buildTree(scene, x, z) {
   scene.add(crown);
 }
 
+// ── Drag-and-drop: đối tượng đặt thêm vào scene ─────────────────────────────
+
+function dropTreeTall(g, x, z) {
+  // Thân cây
+  g.add(makeBox(0.22, 2.2, 0.22, 0x6b3d1e, x, 1.1, z));
+  // Hai lớp tán hình nón
+  for (const [r, h, cy, col] of [
+    [1.3, 2.8, 2.8, 0x1a5c1a],
+    [0.9, 2.2, 4.0, 0x2e8b2e],
+  ]) {
+    const m = new THREE.Mesh(
+      new THREE.ConeGeometry(r, h, 8),
+      new THREE.MeshLambertMaterial({ color: col })
+    );
+    m.position.set(x, cy, z);
+    m.castShadow = true;
+    g.add(m);
+  }
+}
+
+function dropTreeShort(g, x, z) {
+  // Bụi cây thấp ~1m: 2 hình cầu chồng
+  for (const [r, cy, col] of [
+    [0.55, 0.5,  0x3a8a3a],
+    [0.38, 1.0,  0x4aaa44],
+  ]) {
+    const m = new THREE.Mesh(
+      new THREE.SphereGeometry(r, 8, 6),
+      new THREE.MeshLambertMaterial({ color: col })
+    );
+    m.position.set(x, cy, z);
+    m.castShadow = true;
+    g.add(m);
+  }
+}
+
+function dropFishPond(g, cx, cz) {
+  const W = 2.4, D = 1.6, rimH = 0.28, rimT = 0.18;
+  const rc = 0x999999;
+  // 4 cạnh viền bê tông
+  g.add(makeBox(W,    rimH, rimT, rc, cx,               rimH/2, cz - D/2 + rimT/2));  // trước
+  g.add(makeBox(W,    rimH, rimT, rc, cx,               rimH/2, cz + D/2 - rimT/2));  // sau
+  g.add(makeBox(rimT, rimH, D,   rc, cx - W/2 + rimT/2, rimH/2, cz));                 // trái
+  g.add(makeBox(rimT, rimH, D,   rc, cx + W/2 - rimT/2, rimH/2, cz));                 // phải
+  // Đáy bê tông
+  g.add(makeBox(W, 0.08, D, 0x888888, cx, 0.04, cz));
+  // Nước (bán trong suốt)
+  g.add(makeBox(W - rimT*2, 0.2, D - rimT*2, 0x1a7acc, cx, rimH - 0.04, cz, 0.75));
+}
+
+function dropGate(g, cx, cz) {
+  const pCol = 0xd4c4a8, dCol = 0x7a4c22, barCol = 0x5a3010;
+  const pH = 2.8, pW = 0.4, half = 1.3;
+  // 2 cột trụ
+  g.add(makeBox(pW, pH, pW, pCol, cx - half - pW/2, pH/2, cz));
+  g.add(makeBox(pW, pH, pW, pCol, cx + half + pW/2, pH/2, cz));
+  // Lanh tô ngang
+  g.add(makeBox(half*2 + pW*2, 0.22, 0.32, pCol, cx, pH + 0.11, cz));
+  // 2 cánh cổng (đóng)
+  g.add(makeBox(half - 0.05, 2.2, 0.07, dCol, cx - half/2, 1.1, cz));
+  g.add(makeBox(half - 0.05, 2.2, 0.07, dCol, cx + half/2, 1.1, cz));
+  // Thanh ngang trang trí
+  for (const y of [0.45, 1.05, 1.75]) {
+    g.add(makeBox(half - 0.05, 0.07, 0.12, barCol, cx - half/2, y, cz));
+    g.add(makeBox(half - 0.05, 0.07, 0.12, barCol, cx + half/2, y, cz));
+  }
+}
+
+function dropPillar(g, x, z) {
+  const col = 0xddd4c0;
+  g.add(makeBox(0.55, 0.18, 0.55, col, x, 0.09, z));   // đế
+  g.add(makeBox(0.32, 2.6,  0.32, col, x, 1.47, z));   // thân
+  g.add(makeBox(0.55, 0.18, 0.55, col, x, 2.78, z));   // đầu cột
+}
+
+/**
+ * Đặt một đối tượng từ palette vào scene tại vị trí (x, z).
+ * Trả về THREE.Group đã được thêm (dùng cho tính năng undo).
+ */
+export function placeObject(scene, type, x, z) {
+  const g = new THREE.Group();
+  g.userData.placedType = type;
+  switch (type) {
+    case 'tree-tall':  dropTreeTall(g, x, z);  break;
+    case 'tree-short': dropTreeShort(g, x, z); break;
+    case 'fish-pond':  dropFishPond(g, x, z);  break;
+    case 'gate':       dropGate(g, x, z);      break;
+    case 'pillar':     dropPillar(g, x, z);    break;
+    default: return null;
+  }
+  scene.add(g);
+  return g;
+}
+
 // ── Main entry ───────────────────────────────────────────────────────────────
 /**
  * buildScene(scene, config) — build toàn bộ từ config.
