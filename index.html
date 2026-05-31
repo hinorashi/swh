@@ -94,8 +94,8 @@
 <script type="importmap">
 {
   "imports": {
-    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    "three":          "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/":  "https://unpkg.com/three@0.160.0/examples/jsm/"
   }
 }
 </script>
@@ -103,291 +103,46 @@
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { config }        from './config.js';
+import { buildScene }    from './builder.js';
 
-// ─── Scene setup ──────────────────────────────────────────────
+// ── Scene ──────────────────────────────────────────────────────────────────
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1a1a2e);
-scene.fog = new THREE.Fog(0x1a1a2e, 40, 80);
+scene.background = new THREE.Color(config.scene.background);
+scene.fog = new THREE.Fog(config.scene.background, config.scene.fogNear, config.scene.fogFar);
 
-const W = window.innerWidth, H = window.innerHeight;
-const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 200);
-camera.position.set(18, 18, 22);
-camera.lookAt(6, 0, 8);
+// ── Camera ────────────────────────────────────────────────────────────────
+const { innerWidth: W, innerHeight: H } = window;
+const camera = new THREE.PerspectiveCamera(config.camera.fov, W / H, config.camera.near, config.camera.far);
 
+// ── Renderer ──────────────────────────────────────────────────────────────
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(W, H);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type    = THREE.PCFSoftShadowMap;
 document.getElementById('canvas-container').appendChild(renderer.domElement);
 
+// ── Controls ──────────────────────────────────────────────────────────────
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(6, 1, 8);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 
-// ─── Lighting ─────────────────────────────────────────────────
-const ambient = new THREE.AmbientLight(0xffffff, 0.5);
-scene.add(ambient);
-const sun = new THREE.DirectionalLight(0xfff5e0, 1.2);
-sun.position.set(15, 25, 15);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 80;
-sun.shadow.camera.left = -25;
-sun.shadow.camera.right = 25;
-sun.shadow.camera.top = 25;
-sun.shadow.camera.bottom = -25;
-scene.add(sun);
-scene.add(new THREE.HemisphereLight(0x87ceeb, 0x3a7a3a, 0.4));
+// ── Build scene từ config ─────────────────────────────────────────────────
+const { cx, cz } = buildScene(scene, config);
 
-// ─── Helpers ──────────────────────────────────────────────────
-function box(w, h, d, color, x, y, z, opacity = 1) {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const mat = new THREE.MeshLambertMaterial({
-    color,
-    transparent: opacity < 1,
-    opacity,
-    depthWrite: opacity >= 1
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(x, y, z);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-  return mesh;
-}
+// Đặt camera ban đầu (nhìn phối cảnh)
+camera.position.set(cx + 12, 18, cz + 18);
+camera.lookAt(cx, 0, cz);
+controls.target.set(cx, 1, cz);
+controls.update();
 
-function label(text, x, y, z) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256; canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = 'rgba(0,0,0,0.6)';
-  ctx.roundRect(2, 2, 252, 60, 8);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 22px Arial';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 128, 32);
-  const tex = new THREE.CanvasTexture(canvas);
-  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
-  const sprite = new THREE.Sprite(mat);
-  sprite.position.set(x, y, z);
-  sprite.scale.set(3.5, 0.9, 1);
-  scene.add(sprite);
-}
-
-// ─── Dimensions ───────────────────────────────────────────────
-// Khoảng đất hình thang vuông, góc vuông ở đáy trái
-// Đỉnh: A(0,0), B(13.2,0), C(13.2,16.7), D(10.8,16.7) — phần bên phải nhìn top-down
-// => đặt trục X = chiều rộng, Z = chiều sâu (chiều cao hình thang)
-// Cửa hướng ra cạnh chiều cao (Z axis) → mặt Z=0 là mặt tiền
-
-const LAND_LONG = 13.2;   // cạnh dài (bottom, z=0)
-const LAND_SHORT = 10.8;  // cạnh ngắn (top, z=16.7)
-const LAND_DEPTH = 16.7;  // chiều cao hình thang
-const MARGIN = 1.0;        // móng cách rìa
-const WALL_H = 3.0;        // chiều cao tường tầng 1
-const WALL_T = 0.2;        // độ dày tường
-const FLOOR_H = 0.15;      // độ dày sàn
-
-// ─── Ground / Khoảng đất ─────────────────────────────────────
-// Dùng ShapeGeometry cho hình thang
-const landShape = new THREE.Shape();
-landShape.moveTo(0, 0);
-landShape.lineTo(LAND_LONG, 0);
-landShape.lineTo(LAND_SHORT, LAND_DEPTH);
-landShape.lineTo(0, LAND_DEPTH);
-landShape.closePath();
-
-const landGeo = new THREE.ShapeGeometry(landShape);
-const landMat = new THREE.MeshLambertMaterial({ color: 0x2d5a27, side: THREE.DoubleSide });
-const landMesh = new THREE.Mesh(landGeo, landMat);
-landMesh.rotation.x = -Math.PI / 2;
-landMesh.position.y = -0.02;
-landMesh.receiveShadow = true;
-scene.add(landMesh);
-
-// Viền khoảng đất
-const edgeGeo = new THREE.EdgesGeometry(landGeo);
-const edgeMat = new THREE.LineBasicMaterial({ color: 0xffff00, linewidth: 2 });
-const edgeLine = new THREE.LineSegments(edgeGeo, edgeMat);
-edgeLine.rotation.x = -Math.PI / 2;
-edgeLine.position.y = 0.01;
-scene.add(edgeLine);
-
-// ─── Layout tầng 1 (tính từ móng) ────────────────────────────
-// Tại z=0 (mặt tiền): chiều rộng hữu dụng = 13.2 - 2*1 = 11.2m
-// Tại z=16.7 (mặt sau): chiều rộng hữu dụng = 10.8 - 2*1 = 8.8m
-// Dùng chiều rộng trung bình ~10m, sâu = 16.7 - 2 = 14.7m
-// Đặt nhà vào vùng trung tâm với offset
-
-// Nhà bắt đầu tại x=1, z=1 (móng cách rìa 1m)
-// Chiều rộng nhà tại z=1: nội suy ~ 13.2 - (13.2-10.8)/16.7*1 = 13.2 - 0.144 = 13.06 → ta dùng 11.2 (còn lại margin x2)
-// Chiều sâu nhà: 16.7 - 2 = 14.7m
-
-const HX = 1.0;    // house start X
-const HZ = 1.0;    // house start Z
-const HW = 11.2;   // house width  (X)
-const HD = 14.7;   // house depth  (Z)
-const floorY = 0;
-
-// ─── Sàn nhà (móng) ──────────────────────────────────────────
-box(HW, FLOOR_H, HD, 0x888888, HX + HW/2, floorY + FLOOR_H/2, HZ + HD/2);
-
-// ─── Bố cục phòng tầng 1 ─────────────────────────────────────
-// Chia layout:
-// Z từ 1→1+14.7=15.7
-//   Dải trước (z: 1→6): Phòng khách (full width 11.2m × 5m)
-//   Dải giữa (z: 6→10.5): Phòng bếp (6.2m × 4.5m) | Cầu thang + WC chung (5m × 4.5m)
-//   Dải sau  (z: 10.5→15.7): Phòng ngủ master (7.2m × 5.2m) | WC master (4m × 5.2m)
-
-const baseY = FLOOR_H;
-const roomH = WALL_H;
-
-// Helper vẽ phòng (sàn + tường 4 mặt) với màu sắc
-function room(rx, rz, rw, rd, color, wallColor = 0xddd8c8) {
-  // Sàn phòng
-  box(rw, 0.05, rd, color, rx + rw/2, baseY + 0.025, rz + rd/2);
-  // Tường 4 mặt (chỉ vẽ tường ngoài, dày WALL_T)
-  const wh = roomH;
-  const wy = baseY + wh/2;
-  // Front wall
-  box(rw, wh, WALL_T, wallColor, rx + rw/2, wy, rz + WALL_T/2);
-  // Back wall
-  box(rw, wh, WALL_T, wallColor, rx + rw/2, wy, rz + rd - WALL_T/2);
-  // Left wall
-  box(WALL_T, wh, rd, wallColor, rx + WALL_T/2, wy, rz + rd/2);
-  // Right wall
-  box(WALL_T, wh, rd, wallColor, rx + rw - WALL_T/2, wy, rz + rd/2);
-}
-
-// 1. Phòng khách (mặt tiền, full width)
-const PK_Z = HZ;           // z=1
-const PK_D = 5.0;
-room(HX, PK_Z, HW, PK_D, 0xe8d5b0);
-label('Phòng khách', HX + HW/2, baseY + roomH + 0.5, PK_Z + PK_D/2);
-
-// Cửa chính (mặt tiền z=1, giữa phòng khách)
-box(2.0, 2.4, 0.1, 0xcc4444, HX + HW/2, baseY + 1.2, HZ + 0.05, 0.8);
-label('🚪 Cửa chính', HX + HW/2, baseY + 2.8, HZ - 0.5);
-
-// 2. Phòng bếp
-const BEP_X = HX;
-const BEP_Z = PK_Z + PK_D;  // z=6
-const BEP_W = 6.5;
-const BEP_D = 4.5;
-room(BEP_X, BEP_Z, BEP_W, BEP_D, 0xf4a460);
-label('Bếp + ĂN', BEP_X + BEP_W/2, baseY + roomH + 0.5, BEP_Z + BEP_D/2);
-
-// 3. WC chung + Cầu thang (cạnh bếp)
-const ST_X = HX + BEP_W;
-const ST_Z = BEP_Z;
-const ST_W = HW - BEP_W;   // ~4.7m
-const ST_D = BEP_D;
-
-// Cầu thang (2/3 dải này)
-const STAIR_W = ST_W * 0.6;
-box(STAIR_W, 0.08, ST_D, 0xcd853f, ST_X + STAIR_W/2, baseY + 0.04, ST_Z + ST_D/2);
-// Vẽ các bậc thang
-for (let i = 0; i < 12; i++) {
-  box(STAIR_W - 0.1, 0.05 * (i+1), 0.3, 0xb8733c,
-    ST_X + STAIR_W/2,
-    baseY + 0.05 * (i+1) / 2,
-    ST_Z + 0.35 * i + 0.2
-  );
-}
-label('Cầu thang', ST_X + STAIR_W/2, baseY + roomH + 0.5, ST_Z + ST_D/2);
-
-// WC chung (1/3 còn lại)
-const WCC_X = ST_X + STAIR_W;
-const WCC_W = ST_W - STAIR_W;
-room(WCC_X, ST_Z, WCC_W, ST_D, 0x87ceeb);
-label('WC chung', WCC_X + WCC_W/2, baseY + roomH + 0.5, ST_Z + ST_D/2);
-
-// Tường ngăn khu cầu thang
-box(WALL_T, roomH, ST_D, 0xddd8c8, ST_X + WALL_T/2, baseY + roomH/2, ST_Z + ST_D/2);
-box(WALL_T, roomH, ST_D, 0xddd8c8, ST_X + STAIR_W + WALL_T/2, baseY + roomH/2, ST_Z + ST_D/2);
-
-// 4. Phòng ngủ master
-const MBR_X = HX;
-const MBR_Z = BEP_Z + BEP_D;  // z=10.5
-const MBR_W = 7.8;
-const MBR_D = HD - (MBR_Z - HZ);  // còn lại ~5.2m
-room(MBR_X, MBR_Z, MBR_W, MBR_D, 0x6495ed);
-label('Phòng ngủ master', MBR_X + MBR_W/2, baseY + roomH + 0.5, MBR_Z + MBR_D/2);
-
-// 5. WC master (en-suite)
-const WCM_X = MBR_X + MBR_W;
-const WCM_W = HW - MBR_W;   // ~3.4m
-room(WCM_X, MBR_Z, WCM_W, MBR_D, 0x87ceeb);
-label('WC master', WCM_X + WCM_W/2, baseY + roomH + 0.5, MBR_Z + MBR_D/2);
-
-// ─── Mái (trần tầng 1 / sàn tầng 2) ─────────────────────────
-box(HW + 0.4, 0.2, HD + 0.4, 0xaaaaaa, HX + HW/2, baseY + roomH + 0.1, HZ + HD/2, 0.5);
-
-// ─── Tường ngoài toàn nhà ─────────────────────────────────────
-// Mặt tiền (Z = HZ)
-box(HW, roomH, WALL_T, 0xddd8c8, HX + HW/2, baseY + roomH/2, HZ + WALL_T/2);
-// Mặt hậu (Z = HZ+HD)
-box(HW, roomH, WALL_T, 0xddd8c8, HX + HW/2, baseY + roomH/2, HZ + HD - WALL_T/2);
-// Bên trái (X = HX)
-box(WALL_T, roomH, HD, 0xccc8b8, HX + WALL_T/2, baseY + roomH/2, HZ + HD/2);
-// Bên phải (X = HX+HW)
-box(WALL_T, roomH, HD, 0xccc8b8, HX + HW - WALL_T/2, baseY + roomH/2, HZ + HD/2);
-
-// ─── Tầng 2 (skeleton, chưa thiết kế chi tiết) ───────────────
-const F2Y = baseY + roomH + 0.2;
-box(HW, 0.15, HD, 0x999999, HX + HW/2, F2Y + 0.075, HZ + HD/2);
-// Tường ngoài T2
-const T2H = 2.8;
-box(HW, T2H, WALL_T, 0xc8c4b4, HX + HW/2, F2Y + T2H/2, HZ + WALL_T/2);
-box(HW, T2H, WALL_T, 0xc8c4b4, HX + HW/2, F2Y + T2H/2, HZ + HD - WALL_T/2);
-box(WALL_T, T2H, HD, 0xbcb8a8, HX + WALL_T/2, F2Y + T2H/2, HZ + HD/2);
-box(WALL_T, T2H, HD, 0xbcb8a8, HX + HW - WALL_T/2, F2Y + T2H/2, HZ + HD/2);
-label('Tầng 2 (chờ thiết kế)', HX + HW/2, F2Y + T2H + 0.5, HZ + HD/2);
-
-// Mái T2
-box(HW + 0.6, 0.25, HD + 0.6, 0x887766, HX + HW/2, F2Y + T2H + 0.125, HZ + HD/2, 0.7);
-
-// ─── Cây xanh / sân ──────────────────────────────────────────
-function tree(x, z) {
-  box(0.2, 1.5, 0.2, 0x8B4513, x, 0.75, z); // thân
-  const tGeo = new THREE.ConeGeometry(0.7, 1.5, 8);
-  const tMat = new THREE.MeshLambertMaterial({ color: 0x228B22 });
-  const tMesh = new THREE.Mesh(tGeo, tMat);
-  tMesh.position.set(x, 2.2, z);
-  tMesh.castShadow = true;
-  scene.add(tMesh);
-}
-tree(0.4, 3);
-tree(0.4, 8);
-tree(0.4, 13);
-tree(12.5, 3);
-tree(12.5, 10);
-
-// ─── Đường vào nhà (sân trước) ───────────────────────────────
-box(2.5, 0.05, 1.8, 0xaaaaaa, HX + HW/2 - 1.25, 0.025, 0.1);
-
-// ─── Axes helper (nhỏ) ────────────────────────────────────────
-const axesHelper = new THREE.AxesHelper(3);
-axesHelper.position.set(-1, 0, -1);
-scene.add(axesHelper);
-
-// ─── Grid ─────────────────────────────────────────────────────
-const grid = new THREE.GridHelper(40, 40, 0x444444, 0x333333);
-grid.position.set(8, -0.01, 8);
-scene.add(grid);
-
-// ─── Camera presets ───────────────────────────────────────────
+// ── Camera presets ────────────────────────────────────────────────────────
 window.setView = function(mode) {
-  const cx = HX + HW/2, cz = HZ + HD/2;
   if (mode === 'top') {
     camera.position.set(cx, 35, cz + 0.01);
     controls.target.set(cx, 0, cz);
   } else if (mode === 'front') {
-    camera.position.set(cx, 4, -12);
+    camera.position.set(cx, 4, config.land.margin - 13);
     controls.target.set(cx, 3, cz);
   } else {
     camera.position.set(cx + 18, 18, cz + 20);
@@ -396,13 +151,12 @@ window.setView = function(mode) {
   controls.update();
 };
 
-// ─── Animate ─────────────────────────────────────────────────
-function animate() {
+// ── Animate ───────────────────────────────────────────────────────────────
+(function animate() {
   requestAnimationFrame(animate);
   controls.update();
   renderer.render(scene, camera);
-}
-animate();
+})();
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
