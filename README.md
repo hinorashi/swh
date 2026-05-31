@@ -180,3 +180,74 @@ scene: {
 | Nút **Mặt bằng** | Nhìn từ trên xuống |
 | Nút **Mặt đứng** | Nhìn mặt tiền |
 | Nút **Phối cảnh** | Nhìn 3D tổng thể |
+
+---
+
+## Chế độ chỉnh sửa (Edit Mode)
+
+Nhấn nút **✏️ Chỉnh sửa** để vào edit mode. Các tính năng:
+
+| Thao tác | Hành động |
+|---|---|
+| Kéo object (cây, bể cá…) | Di chuyển trên mặt đất |
+| Chuột phải vào object | Xóa object |
+| Kéo thả từ palette | Thêm cây / bể cá / cổng / cột trụ mới |
+| Kéo neo 🟠 (cam) | Di chuyển cửa đi / cửa sổ dọc theo tường |
+| Kéo neo 🔵 (xanh) | Dịch chuyển vách ngăn |
+| Scroll | Zoom trong khi kéo |
+
+> Neo cửa/cửa sổ không thể kéo ra ngoài bức tường mà nó thuộc về.
+
+Các thay đổi vị trí được lưu vào **localStorage** và khôi phục tự động khi mở lại.
+
+---
+
+## Tooltip kích thước
+
+Khi di chuột qua bất kỳ mesh nào (tường, cửa, cửa sổ, sàn phòng…), một **popup** hiện lên hiển thị kích thước theo đơn vị mét:
+
+- **Tường**: Dài × Cao
+- **Cửa đi / cửa sổ**: Rộng × Cao (+ Bậu nếu có)
+- **Phòng / sàn**: Rộng × Sâu
+
+Tooltip hoạt động cả trong view mode lẫn edit mode.
+
+---
+
+## Xuất cấu hình
+
+Nhấn **💾 Xuất config.js** để tải về file `config.js` phản ánh đúng trạng thái hiện tại (vị trí cây, cửa, vách đã chỉnh sửa). File này có thể thay thế trực tiếp `config.js` trong project.
+
+---
+
+## Khai báo cửa / cửa sổ (chi tiết)
+
+Trong `floors[i].exteriorOpenings`:
+
+```js
+{
+  wall:    'front',   // 'front' | 'back' | 'left' | 'right'
+  type:    'door',    // 'door' | 'window' | 'opening'
+  at:      4.6,       // vị trí cạnh trái (m, relative to house origin theo trục tường)
+  width:   2.0,       // chiều rộng (m)
+  height:  2.4,       // chiều cao (m)
+  sillH:   0,         // chiều cao bậu cửa sổ (m), 0 với cửa đi
+  color:   0xcc4444,
+  opacity: 0.8,
+  label:   '🚪 Cửa chính'  // (tuỳ chọn) nhãn nổi phía trên
+}
+```
+
+Trong `floors[i].partitions` (vách ngăn nội thất):
+
+```js
+{
+  axis:  'x',      // 'x' → vách chạy ngang | 'z' → vách chạy dọc
+  at:    5.2,      // vị trí vách (m) vuông góc với axis
+  start: 0,        // điểm đầu (m) dọc theo axis
+  end:   8.9,      // điểm cuối (m) dọc theo axis
+  openings: [      // cửa ngách trong vách
+    { type:'door', at:3.0, width:0.9, height:2.1, sillH:0 }
+  ]
+}
+```
