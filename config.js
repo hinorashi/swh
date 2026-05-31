@@ -210,6 +210,10 @@ export const config = {
     { x: 12.5, z: 10 }
   ],
 
+  // ── Items bổ sung (từ palette kéo thả, tọa độ hệ đất trước origin-shift) ──
+  // type: 'tree-tall' | 'tree-short' | 'fish-pond' | 'gate' | 'pillar'
+  extras: [],
+
   // ── Camera ────────────────────────────────────────────────────────────────
   camera: {
     fov:  50,

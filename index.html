@@ -89,6 +89,23 @@
     body.edit-mode #canvas-container.obj-hover { cursor: move; }
     /* Highlight drop zone khi đang kéo vào canvas */
     #canvas-container.drop-active { outline: 3px dashed #f0c040; }
+    /* Nút export */
+    #export-btn {
+      background: rgba(40,120,200,0.4); color: #cce8ff;
+      border: 1px solid #4488cc; border-radius: 6px;
+      padding: 7px 11px; cursor: pointer; font-size: 12px;
+      margin-top: 4px; transition: background 0.15s;
+      width: 100%;
+    }
+    #export-btn:hover { background: rgba(60,150,240,0.7); }
+    /* Hint xóa */
+    .del-hint { color: #ff9999; font-size: 11px; text-align: center; display: none; margin-top: 2px; }
+    body.edit-mode .del-hint { display: block; }
+    /* Drag ghost element */
+    .drag-ghost {
+      font-size: 40px; line-height: 1;
+      position: fixed; top: -100px; left: -100px; pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -138,6 +155,8 @@
   <div class="pal-item" data-type="pillar"     draggable="true">🏛 Cột trụ</div>
   <button id="mode-btn" onclick="toggleEditMode()">✏️ Chỉnh sửa</button>
   <button id="undo-btn" onclick="undoLast()" disabled>↩ Hoàn tác</button>
+  <button id="export-btn" onclick="exportConfig()">💾 Xuất config.js</button>
+  <div class="del-hint">Chuột phải → xóa object</div>
 </div>
 
 <div id="controls">
@@ -235,11 +254,20 @@ function loadAll() {
       if (g) placedItems.push({ type, group: g });
     });
   } catch (_) {}
-  // Config overrides (cây v.v.)
+  // Config overrides: di chuyển hoặc đánh dấu đã xóa
   try {
     const ov = JSON.parse(localStorage.getItem(KEY_OVERRIDES) ?? '{}');
-    cfgGroups.forEach(({ id, group: g }) => {
-      if (ov[id]) g.position.set(ov[id].x, 0, ov[id].z);
+    const toRemove = [];
+    cfgGroups.forEach((it, idx) => {
+      const o = ov[it.id];
+      if (!o) return;
+      if (o.deleted) { toRemove.push(idx); }
+      else           { it.group.position.set(o.x, 0, o.z); }
+    });
+    // Xóa khỏi scene và cfgGroups (ngược chiều để index không lệch)
+    toRemove.reverse().forEach(idx => {
+      scene.remove(cfgGroups[idx].group);
+      cfgGroups.splice(idx, 1);
     });
   } catch (_) {}
   undoBtn.disabled = placedItems.length === 0;
@@ -295,7 +323,7 @@ window.toggleEditMode = function() {
   document.body.classList.toggle('edit-mode', editMode);
   document.getElementById('controls').innerHTML =
     editMode
-    ? '<h4>✏️ Edit mode</h4>Click trống: xoay/pan<br/>Kéo object: di chuyển<br/>Palette: thả item mới<br/>Scroll: zoom'
+    ? '<h4>✏️ Edit mode</h4>Click trống: xoay/pan<br/>Kéo object: di chuyển<br/>Chuột phải: xóa object<br/>Palette: thả item mới<br/>Scroll: zoom'
     : '<h4>🖱️ View mode</h4>Chuột trái: Xoay<br/>Chuột phải: Pan<br/>Scroll: Zoom';
   if (!editMode && highlighted) { setHighlight(highlighted, false); highlighted = null; }
 };
@@ -343,12 +371,26 @@ renderer.domElement.addEventListener('pointerup', () => {
 });
 
 // ── HTML Drag-drop từ palette ─────────────────────────────────────────────
+const EMOJI_MAP = {
+  'tree-tall':  '🌲',
+  'tree-short': '🌿',
+  'fish-pond':  '🐟',
+  'gate':       '🚧',
+  'pillar':     '🏛',
+};
 let dragType = null;
 document.querySelectorAll('.pal-item').forEach(el => {
   el.addEventListener('dragstart', e => {
     dragType = el.dataset.type;
     e.dataTransfer.effectAllowed = 'copy';
     el.classList.add('dragging');
+    // Hiển thị emoji làm drag image
+    const ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.textContent = EMOJI_MAP[dragType] ?? '📦';
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(ghost, 20, 20);
+    setTimeout(() => ghost.remove(), 0);
   });
   el.addEventListener('dragend', () => el.classList.remove('dragging'));
 });
@@ -376,6 +418,86 @@ renderer.domElement.addEventListener('drop', e => {
   }
   dragType = null;
 });
+
+// ── Xóa object (chuột phải trong edit mode) ────────────────────────────────
+function deleteGroup(g) {
+  const cfgIdx = cfgGroups.findIndex(it => it.group === g);
+  if (cfgIdx >= 0) {
+    // Config item: đánh dấu deleted trong overrides
+    const id = cfgGroups[cfgIdx].id;
+    scene.remove(g);
+    cfgGroups.splice(cfgIdx, 1);
+    const ov = JSON.parse(localStorage.getItem(KEY_OVERRIDES) ?? '{}');
+    ov[id] = { deleted: true };
+    localStorage.setItem(KEY_OVERRIDES, JSON.stringify(ov));
+  } else {
+    const plIdx = placedItems.findIndex(it => it.group === g);
+    if (plIdx >= 0) {
+      scene.remove(g);
+      placedItems.splice(plIdx, 1);
+      savePlaced();
+    }
+  }
+  if (highlighted === g) { highlighted = null; container.classList.remove('obj-hover'); }
+  undoBtn.disabled = placedItems.length === 0;
+}
+
+renderer.domElement.addEventListener('contextmenu', e => {
+  if (!editMode) return;
+  e.preventDefault();
+  const g = hitGroup(e.clientX, e.clientY);
+  if (g && confirm('Xóa object này?')) deleteGroup(g);
+});
+
+// ── Export config.js ──────────────────────────────────────────────────────
+window.exportConfig = function() {
+  // Tái tạo config với vị trí hiện tại (đổi sang hệ tọa độ trước origin-shift)
+  const raw = JSON.parse(JSON.stringify(config));
+
+  // Cập nhật trees
+  raw.trees = cfgGroups
+    .filter(it => it.id.startsWith('config-tree-'))
+    .map(({ group: g }) => ({
+      x: +g.position.x.toFixed(3),
+      z: +(g.position.z - zShift).toFixed(3)
+    }));
+
+  // Gộp extras: config-extra-* còn lại + placedItems
+  raw.extras = [
+    ...cfgGroups
+      .filter(it => it.id.startsWith('config-extra-'))
+      .map(({ group: g, type }) => ({
+        type: type ?? 'tree-tall',
+        x: +g.position.x.toFixed(3),
+        z: +(g.position.z - zShift).toFixed(3)
+      })),
+    ...placedItems.map(({ type, group: g }) => ({
+      type,
+      x: +g.position.x.toFixed(3),
+      z: +(g.position.z - zShift).toFixed(3)
+    }))
+  ];
+
+  // Serialize thành JS
+  let js = JSON.stringify(raw, null, 2);
+  // Bỏ ngoặc kép key hợp lệ
+  js = js.replace(/^(\s*)"([a-zA-Z_$][a-zA-Z0-9_$]*)":/gm, '$1$2:');
+  // Đổi màu decimal → 0xRRGGBB
+  const COLOR_KEYS = ['color','borderColor','gridColorCenter','gridColorGrid',
+    'wallColor','floorColor','stepColor','background','sky','ground'].join('|');
+  js = js.replace(
+    new RegExp(`(${COLOR_KEYS}):\\s*(\\d+)`, 'g'),
+    (_, k, n) => `${k}: 0x${parseInt(n).toString(16).padStart(6, '0')}`
+  );
+
+  const header = `/**\n * config.js — xuất lúc ${new Date().toLocaleString('vi-VN')}\n */\n`;
+  const blob = new Blob([header + 'export const config = ' + js + ';\n'],
+    { type: 'application/javascript' });
+  const a = Object.assign(document.createElement('a'),
+    { href: URL.createObjectURL(blob), download: 'config.js' });
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
 
 // ── Undo (chỉ palette items) ──────────────────────────────────────────────
 window.undoLast = function() {

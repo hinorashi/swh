@@ -500,6 +500,15 @@ export function buildScene(scene, config) {
     configGroups.push({ id: `config-tree-${i}`, group: g });
   });
 
+  // ── Extras từ config (fish-pond, gate, pillar, v.v.) ──────────────────────
+  (config.extras ?? []).forEach((item, i) => {
+    const g = placeObject(scene, item.type, item.x, item.z + zShift);
+    if (g) {
+      g.userData.configId = `config-extra-${i}`;
+      configGroups.push({ id: `config-extra-${i}`, group: g, type: item.type });
+    }
+  });
+
   // ── Lưới + Axes tại gốc tọa độ (0,0,0) = góc vuông cạnh dài ──
   const grid = new THREE.GridHelper(
     sc.gridSize, sc.gridDivisions, sc.gridColorCenter, sc.gridColorGrid);
