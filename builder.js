@@ -42,14 +42,31 @@ function makeLabel(text, x, y, z) {
   return sprite;
 }
 
+function makeAxisLabel(text, hexColor, x, y, z) {
+  const cv  = document.createElement('canvas');
+  cv.width  = 128; cv.height = 52;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = hexColor;
+  ctx.font         = 'bold 28px Arial';
+  ctx.textAlign    = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 4, 26);
+  const mat    = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(x, y, z);
+  sprite.scale.set(2.4, 1.0, 1);
+  return sprite;
+}
+
 // ── Khoảng đất ──────────────────────────────────────────────────────────────
 
 function buildLand(scene, land) {
   const { longSide, shortSide, depth, color, borderColor } = land;
+  // Flip: cạnh ngắn ở mặt tiền (z=0), cạnh dài lùi về phía sau (z=depth)
   const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  shape.lineTo(longSide,  0);
-  shape.lineTo(shortSide, depth);
+  shape.moveTo(0,         0);
+  shape.lineTo(shortSide, 0);
+  shape.lineTo(longSide,  depth);
   shape.lineTo(0,         depth);
   shape.closePath();
 
@@ -345,22 +362,61 @@ export function placeObject(scene, type, x, z) {
   return g;
 }
 
+// ── Flip nhà theo trục Z (đảo front/back) ────────────────────────────────────
+/**
+ * Trả về floors mới với tọa độ Z-relative bị mirror quanh HD/2.
+ * Dùng khi building.flipZ = true (cửa chính hướng về cạnh z = depth thay vì z = 0).
+ */
+function flipHouseZ(floors, HD) {
+  return floors.map(floor => ({
+    ...floor,
+
+    rooms: floor.rooms.map(r => ({ ...r, z: HD - r.z - r.d })),
+
+    partitions: (floor.partitions ?? []).map(p => {
+      if (p.axis === 'x') {
+        // Tường chạy theo X tại house-z = at → flip at; start/end là X, opening.at là X → giữ
+        return { ...p, at: HD - p.at };
+      } else {
+        // Tường chạy theo Z tại house-x = at → at giữ; start/end là Z → flip; opening.at là Z → flip
+        return {
+          ...p,
+          start:    HD - p.end,
+          end:      HD - p.start,
+          openings: (p.openings ?? []).map(op => ({ ...op, at: HD - op.at - op.width }))
+        };
+      }
+    }),
+
+    exteriorOpenings: (floor.exteriorOpenings ?? []).map(op => {
+      if (op.wall === 'front') return { ...op, wall: 'back'  };
+      if (op.wall === 'back')  return { ...op, wall: 'front' };
+      // left / right: at là dọc theo Z → flip
+      return { ...op, at: HD - op.at - op.width };
+    })
+  }));
+}
+
 // ── Main entry ───────────────────────────────────────────────────────────────
 /**
  * buildScene(scene, config) — build toàn bộ từ config.
  * Trả về { cx, cz, HW, HD } để index.html setup camera.
  */
 export function buildScene(scene, config) {
-  const { land, building, floors, trees, scene: sc } = config;
+  const { land, building, floors: rawFloors, trees, scene: sc } = config;
 
   // ── Tính kích thước nhà an toàn (nằm gọn trong hình thang) ──
-  // Cạnh phải đất tại z = depth - margin (mép sau nhà):
-  const zBackAbs   = land.depth - land.margin;
-  const xRightBack = land.longSide - (land.longSide - land.shortSide) / land.depth * zBackAbs;
-  const HW = Math.floor((xRightBack - 2 * land.margin) * 10) / 10;  // làm tròn xuống 0.1m
+  // Cạnh ngắn ở mặt tiền (z=0); điểm hẹp nhất là z = margin:
+  //   xRight(z) = shortSide + (longSide − shortSide) / depth × z
+  const zFront      = land.margin;
+  const xRightFront = land.shortSide + (land.longSide - land.shortSide) / land.depth * zFront;
+  const HW = Math.floor((xRightFront - 2 * land.margin) * 10) / 10;
   const HD = land.depth - 2 * land.margin;
   const ox = land.margin;
   const oz = land.margin;
+
+  // ── Flip nhà nếu cần ──
+  const floors = building.flipZ ? flipHouseZ(rawFloors, HD) : rawFloors;
 
   // ── Y đáy sàn từng tầng ──
   const floorBaseYs = [];
@@ -373,9 +429,11 @@ export function buildScene(scene, config) {
   // ── Đất ──
   buildLand(scene, land);
 
-  // ── Sân / đường vào ──
-  scene.add(makeBox(2.0, 0.05, land.margin, 0xaaaaaa,
-    ox + HW / 2, 0.025, land.margin / 2));
+  // ── Sân / đường vào (phía cửa chính) ──
+  const driveZ = building.flipZ
+    ? land.depth - land.margin + land.margin / 2   // về phía cạnh dài
+    : land.margin / 2;                             // về phía cạnh ngắn
+  scene.add(makeBox(2.0, 0.05, land.margin, 0xaaaaaa, ox + HW / 2, 0.025, driveZ));
 
   // ── Ánh sáng ──
   scene.add(new THREE.AmbientLight(sc.ambient.color, sc.ambient.intensity));
@@ -437,15 +495,22 @@ export function buildScene(scene, config) {
   // ── Cây ──
   trees.forEach(t => buildTree(scene, t.x, t.z));
 
-  // ── Lưới + Axes ──
+  // ── Lưới + Axes với nhãn ──
   const grid = new THREE.GridHelper(
     sc.gridSize, sc.gridDivisions, sc.gridColorCenter, sc.gridColorGrid);
   grid.position.set(land.longSide / 2, -0.01, land.depth / 2);
   scene.add(grid);
 
-  const axes = new THREE.AxesHelper(3);
-  axes.position.set(-1, 0, -1);
+  // AxesHelper + nhãn chữ (origin đặt ở góc âm để không chồng lên đất)
+  const ax = -1.5, ay = 0, az = -1.5;
+  const axLen = 4;
+  const axes = new THREE.AxesHelper(axLen);
+  axes.position.set(ax, ay, az);
   scene.add(axes);
+  // Nhãn trục
+  scene.add(makeAxisLabel('X  →', '#ff5555', ax + axLen + 0.4, ay + 0.5, az));
+  scene.add(makeAxisLabel('Y  ↑', '#55ff55', ax + 0.4,         ay + axLen + 0.6, az));
+  scene.add(makeAxisLabel('Z  ↗', '#5599ff', ax + 0.4,         ay + 0.5, az + axLen + 0.4));
 
   return { cx: ox + HW / 2, cz: oz + HD / 2, HW, HD };
 }

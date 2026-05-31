@@ -59,7 +59,8 @@ export const config = {
     wallThickness:  0.2,
     floorThickness: 0.15,
     wallColor:      0xddd8c8,
-    floorColor:     0x888888
+    floorColor:     0x888888,
+    flipZ:          true    // true → cửa chính hướng về cạnh dài (z = depth)
   },
 
   // ── Các tầng ───────────────────────────────────────────────────────────────
