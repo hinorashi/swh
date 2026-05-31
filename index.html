@@ -454,29 +454,39 @@ window.exportConfig = function() {
   // Tái tạo config với vị trí hiện tại (đổi sang hệ tọa độ trước origin-shift)
   const raw = JSON.parse(JSON.stringify(config));
 
-  // Cập nhật trees
-  raw.trees = cfgGroups
-    .filter(it => it.id.startsWith('config-tree-'))
-    .map(({ group: g }) => ({
-      x: +g.position.x.toFixed(3),
-      z: +(g.position.z - zShift).toFixed(3)
-    }));
+  // Helper: tọa độ (trước origin-shift)
+  const toXZ = g => ({
+    x: +g.position.x.toFixed(3),
+    z: +(g.position.z - zShift).toFixed(3)
+  });
 
-  // Gộp extras: config-extra-* còn lại + placedItems
-  raw.extras = [
+  // Trees: config trees + placed tree-tall / tree-short
+  raw.trees = [
     ...cfgGroups
-      .filter(it => it.id.startsWith('config-extra-'))
-      .map(({ group: g, type }) => ({
-        type: type ?? 'tree-tall',
-        x: +g.position.x.toFixed(3),
-        z: +(g.position.z - zShift).toFixed(3)
-      })),
-    ...placedItems.map(({ type, group: g }) => ({
-      type,
-      x: +g.position.x.toFixed(3),
-      z: +(g.position.z - zShift).toFixed(3)
-    }))
+      .filter(it => it.id.startsWith('config-tree-'))
+      .map(({ group: g, type }) => {
+        const c = toXZ(g);
+        if (type === 'tree-short') c.type = 'tree-short';
+        return c;
+      }),
+    ...placedItems
+      .filter(it => it.type === 'tree-tall' || it.type === 'tree-short')
+      .map(({ type, group: g }) => {
+        const c = toXZ(g);
+        if (type === 'tree-short') c.type = 'tree-short';
+        return c;
+      })
   ];
+
+  // Mỗi loại item đưa vào mảng riêng của nó
+  const TYPE_KEY = { 'fish-pond': 'fishPonds', 'gate': 'gates', 'pillar': 'pillars' };
+  Object.values(TYPE_KEY).forEach(k => { raw[k] = []; });
+  cfgGroups
+    .filter(it => !it.id.startsWith('config-tree-') && TYPE_KEY[it.type])
+    .forEach(({ group: g, type }) => raw[TYPE_KEY[type]].push(toXZ(g)));
+  placedItems
+    .filter(it => TYPE_KEY[it.type])
+    .forEach(({ type, group: g }) => raw[TYPE_KEY[type]].push(toXZ(g)));
 
   // Serialize thành JS
   let js = JSON.stringify(raw, null, 2);

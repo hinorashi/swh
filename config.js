@@ -210,9 +210,11 @@ export const config = {
     { x: 12.5, z: 10 }
   ],
 
-  // ── Items bổ sung (từ palette kéo thả, tọa độ hệ đất trước origin-shift) ──
-  // type: 'tree-tall' | 'tree-short' | 'fish-pond' | 'gate' | 'pillar'
-  extras: [],
+  // ── Items bổ sung (tọa độ hệ đất trước origin-shift) ─────────────────────
+  // tree-short có thể đưa vào trees với trường type: 'tree-short'
+  fishPonds: [],
+  gates:     [],
+  pillars:   [],
 
   // ── Camera ────────────────────────────────────────────────────────────────
   camera: {

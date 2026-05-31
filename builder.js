@@ -489,24 +489,28 @@ export function buildScene(scene, config) {
       ox + HW / 2, baseY + wallH + 0.1, oz + HD / 2, floor.ceilingOpacity));
   });
 
-  // ── Cây (config) — đăng ký group để kéo thả ──
+  // ── Cây (config) — hỗ trợ tree-tall (mặc định) + tree-short ──────────────
   const configGroups = [];
   trees.forEach((t, i) => {
-    const g = new THREE.Group();
-    g.userData.configId = `config-tree-${i}`;
-    g.position.set(t.x, 0, t.z + zShift);
-    buildTreeGroup(g);
-    scene.add(g);
-    configGroups.push({ id: `config-tree-${i}`, group: g });
+    const treeType = t.type ?? 'tree-tall';
+    const g = placeObject(scene, treeType, t.x, t.z + zShift);
+    if (g) {
+      g.userData.configId = `config-tree-${i}`;
+      configGroups.push({ id: `config-tree-${i}`, group: g, type: treeType });
+    }
   });
 
-  // ── Extras từ config (fish-pond, gate, pillar, v.v.) ──────────────────────
-  (config.extras ?? []).forEach((item, i) => {
-    const g = placeObject(scene, item.type, item.x, item.z + zShift);
-    if (g) {
-      g.userData.configId = `config-extra-${i}`;
-      configGroups.push({ id: `config-extra-${i}`, group: g, type: item.type });
-    }
+  // ── Bể cá, cổng, cột — mỗi loại từ mảng riêng trong config ───────────────
+  const ITEM_KEYS = { fishPonds: 'fish-pond', gates: 'gate', pillars: 'pillar' };
+  Object.entries(ITEM_KEYS).forEach(([key, type]) => {
+    (config[key] ?? []).forEach((item, i) => {
+      const g = placeObject(scene, type, item.x, item.z + zShift);
+      if (g) {
+        const id = `config-${key}-${i}`;
+        g.userData.configId = id;
+        configGroups.push({ id, group: g, type });
+      }
+    });
   });
 
   // ── Lưới + Axes tại gốc tọa độ (0,0,0) = góc vuông cạnh dài ──
