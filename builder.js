@@ -56,7 +56,7 @@ function buildLand(scene, land) {
   const geo  = new THREE.ShapeGeometry(shape);
   const mesh = new THREE.Mesh(geo,
     new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
-  mesh.rotation.x    = -Math.PI / 2;
+  mesh.rotation.x    = Math.PI / 2;   // +PI/2: shape-Y → world+Z (cùng hướng với nhà)
   mesh.position.y    = -0.02;
   mesh.receiveShadow = true;
   scene.add(mesh);
@@ -65,7 +65,7 @@ function buildLand(scene, land) {
     new THREE.EdgesGeometry(geo),
     new THREE.LineBasicMaterial({ color: borderColor })
   );
-  border.rotation.x = -Math.PI / 2;
+  border.rotation.x = Math.PI / 2;
   border.position.y = 0.01;
   scene.add(border);
 }
