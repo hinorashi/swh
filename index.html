@@ -89,6 +89,16 @@
     body.edit-mode #canvas-container.obj-hover { cursor: move; }
     /* Highlight drop zone khi đang kéo vào canvas */
     #canvas-container.drop-active { outline: 3px dashed #f0c040; }
+    /* Tooltip kích thước */
+    #dim-tooltip {
+      position: fixed; pointer-events: none; z-index: 200; display: none;
+      background: rgba(10,10,20,0.88); color: #fff;
+      padding: 8px 12px; border-radius: 6px; font-size: 12px; line-height: 1.8;
+      border: 1px solid rgba(255,200,0,0.45); min-width: 110px;
+    }
+    #dim-tooltip b { color: #ffd060; }
+    /* Handle hover cursor */
+    body.edit-mode #canvas-container.handle-hover { cursor: pointer; }
     /* Nút export */
     #export-btn {
       background: rgba(40,120,200,0.4); color: #cce8ff;
@@ -159,6 +169,8 @@
   <div class="del-hint">Chuột phải → xóa object</div>
 </div>
 
+<div id="dim-tooltip"></div>
+
 <div id="controls">
   <h4>🖱️ Điều khiển</h4>
   Chuột trái: Xoay<br/>
@@ -210,20 +222,24 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 
 // ── Build scene từ config ─────────────────────────────────────────────────
-const { cx, cz, oz, zShift, configGroups } = buildScene(scene, config);
+// liveConfig = bản sao làm việc; khi kéo neo cửa/vách thì cập nhật ở đây
+const liveConfig = JSON.parse(JSON.stringify(config));
+let { cx, cz, oz, zShift, configGroups, built, handles: openingHandles } =
+  buildScene(scene, liveConfig);
 
 // ── Storage keys ──────────────────────────────────────────────────────────
 const KEY_PLACED    = 'swh_placed_items';      // [{type,x,z}]
 const KEY_OVERRIDES = 'swh_cfg_overrides';     // {id:{x,z}}
 
 // ── State ─────────────────────────────────────────────────────────────────
-const placedItems  = [];     // {type, group} — từ palette
-const cfgGroups    = configGroups;  // {id, group} — từ config (trees v.v.)
+const placedItems  = [];        // {type, group} — từ palette
+let   cfgGroups    = configGroups;  // {id, group} — từ config (trees v.v.)
 const undoBtn      = document.getElementById('undo-btn');
 const modeBtn      = document.getElementById('mode-btn');
 const container    = document.getElementById('canvas-container');
 const raycaster    = new THREE.Raycaster();
 const groundPlane  = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const dimTooltip   = document.getElementById('dim-tooltip');
 
 // Tất cả groups có thể kéo (palette + config)
 function allDraggable() {
@@ -313,6 +329,69 @@ function setHighlight(group, on) {
   });
 }
 
+// ── Rebuild house (sau khi kéo neo cửa/vách) ─────────────────────────────
+let rebuildPending = false;
+function scheduleRebuild() {
+  if (!rebuildPending) {
+    rebuildPending = true;
+    requestAnimationFrame(() => { rebuildPending = false; rebuildHouse(); });
+  }
+}
+function rebuildHouse() {
+  // Dispose geometries/materials (chống leak khi kéo liên tục)
+  built.forEach(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+      else o.material.dispose();
+    }
+    scene.remove(o);
+  });
+  const res = buildScene(scene, liveConfig);
+  built = res.built;
+  openingHandles = res.handles;
+  cfgGroups.length = 0;
+  res.configGroups.forEach(cg => cfgGroups.push(cg));
+  // Re-apply localStorage overrides (vị trí + xóa)
+  try {
+    const ov = JSON.parse(localStorage.getItem(KEY_OVERRIDES) ?? '{}');
+    const toRemove = [];
+    cfgGroups.forEach((it, idx) => {
+      const o = ov[it.id];
+      if (!o) return;
+      if (o.deleted) toRemove.push(idx);
+      else           it.group.position.set(o.x, 0, o.z);
+    });
+    toRemove.reverse().forEach(idx => {
+      scene.remove(cfgGroups[idx].group);
+      cfgGroups.splice(idx, 1);
+    });
+  } catch (_) {}
+  openingHandles.forEach(h => { h.mesh.visible = editMode; });
+}
+
+// ── Tooltip kích thước ────────────────────────────────────────────────────
+function hitDimMesh(clientX, clientY) {
+  const candidates = built.filter(o => o.isMesh && o.userData.dims);
+  if (!candidates.length) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(
+    ((clientX - rect.left) / rect.width)  *  2 - 1,
+    ((clientY - rect.top)  / rect.height) * -2 + 1
+  ), camera);
+  const hits = raycaster.intersectObjects(candidates, false);
+  return hits.length ? hits[0].object : null;
+}
+function formatDims(d) {
+  let s = `<b>${d.label}</b>`;
+  if (d.dài  != null) s += `<br/>Dài: ${d.dài} m`;
+  if (d.rộng != null) s += `<br/>Rộng: ${d.rộng} m`;
+  if (d.sâu  != null) s += `<br/>Sâu: ${d.sâu} m`;
+  if (d.cao  != null) s += `<br/>Cao: ${d.cao} m`;
+  if (d.bậu  != null && d.bậu > 0) s += `<br/>Bậu: ${d.bậu} m`;
+  return s;
+}
+
 // ── Edit / View mode ──────────────────────────────────────────────────────
 let editMode = false;
 
@@ -323,33 +402,112 @@ window.toggleEditMode = function() {
   document.body.classList.toggle('edit-mode', editMode);
   document.getElementById('controls').innerHTML =
     editMode
-    ? '<h4>✏️ Edit mode</h4>Click trống: xoay/pan<br/>Kéo object: di chuyển<br/>Chuột phải: xóa object<br/>Palette: thả item mới<br/>Scroll: zoom'
+    ? '<h4>✏️ Edit mode</h4>Click trống: xoay/pan<br/>Kéo object: di chuyển<br/>Kéo 🟠: di chuyển cửa<br/>Kéo 🔵: di chuyển vách<br/>Chuột phải: xóa object<br/>Scroll: zoom'
     : '<h4>🖱️ View mode</h4>Chuột trái: Xoay<br/>Chuột phải: Pan<br/>Scroll: Zoom';
-  if (!editMode && highlighted) { setHighlight(highlighted, false); highlighted = null; }
+  openingHandles.forEach(h => { h.mesh.visible = editMode; });
+  if (!editMode) {
+    if (draggingHandle) { controls.enabled = true; draggingHandle = null; }
+    if (highlighted) { setHighlight(highlighted, false); highlighted = null; }
+  }
 };
 
 // ── Pointer drag (edit mode): kéo objects, fallthrough cho OrbitControls ─
 let draggingGroup    = null;
 let draggingIsConfig = false;
+let draggingHandle   = null;   // neo cửa / vách đang kéo
 
 renderer.domElement.addEventListener('pointermove', e => {
+  // Tooltip kích thước (luôn hiện khi không kéo)
+  if (!draggingHandle && !draggingGroup) {
+    const dm = hitDimMesh(e.clientX, e.clientY);
+    if (dm) {
+      dimTooltip.innerHTML = formatDims(dm.userData.dims);
+      dimTooltip.style.display = 'block';
+      dimTooltip.style.left = (e.clientX + 16) + 'px';
+      dimTooltip.style.top  = (e.clientY - 10) + 'px';
+    } else {
+      dimTooltip.style.display = 'none';
+    }
+  } else {
+    dimTooltip.style.display = 'none';
+  }
+
+  // Kéo neo cửa/vách
+  if (draggingHandle) {
+    const worldPos = screenToWorld(e.clientX, e.clientY);
+    if (!worldPos) return;
+    const h = draggingHandle;
+    const raw    = h.dragAxis === 'x' ? worldPos.x : worldPos.z;
+    const origin = h.dragAxis === 'x' ? h.ox : h.oz;
+    const houseAt = raw - origin;
+    const safeW   = h.opWidth ?? 0;
+    const houseMin = h.worldMin - origin;
+    const houseMax = h.worldMax - origin - safeW;
+    const clamped   = Math.max(houseMin, Math.min(houseMax, houseAt));
+    const configAt  = h.toConfigAt(clamped);
+    const fl = liveConfig.floors[h.floorIdx];
+    if      (h.opType === 'exterior')      fl.exteriorOpenings[h.extOpIdx].at = +configAt.toFixed(3);
+    else if (h.opType === 'partition')     fl.partitions[h.partIdx].openings[h.partOpIdx].at = +configAt.toFixed(3);
+    else if (h.opType === 'partition-at')  fl.partitions[h.partIdx].at = +configAt.toFixed(3);
+    scheduleRebuild();
+    return;
+  }
+
   if (!editMode) return;
   if (draggingGroup) {
     const pos = screenToWorld(e.clientX, e.clientY);
     if (pos) draggingGroup.position.set(pos.x, 0, pos.z);
     return;
   }
+
+  // Highlight handle hover
+  const hMeshes = openingHandles.filter(h => h.mesh.visible).map(h => h.mesh);
+  let onHandle = false;
+  if (hMeshes.length) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width)  *  2 - 1,
+      ((e.clientY - rect.top)  / rect.height) * -2 + 1
+    ), camera);
+    onHandle = raycaster.intersectObjects(hMeshes, false).length > 0;
+  }
+  container.classList.toggle('handle-hover', onHandle);
+
   const g = hitGroup(e.clientX, e.clientY);
   if (g !== highlighted) {
     setHighlight(highlighted, false);
     setHighlight(g, true);
     highlighted = g;
-    container.classList.toggle('obj-hover', !!g);
+    container.classList.toggle('obj-hover', !!g && !onHandle);
   }
 });
 
 renderer.domElement.addEventListener('pointerdown', e => {
-  if (!editMode || e.button !== 0) return;
+  if (e.button !== 0) return;
+  // Kiểm tra neo (handle) trước — không cần edit mode check vì handles.visible = false khi không ở edit mode
+  const hMeshes = openingHandles.filter(h => h.mesh.visible).map(h => h.mesh);
+  if (hMeshes.length) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width)  *  2 - 1,
+      ((e.clientY - rect.top)  / rect.height) * -2 + 1
+    ), camera);
+    const hits = raycaster.intersectObjects(hMeshes, false);
+    if (hits.length) {
+      const hitMesh = hits[0].object;
+      const h = openingHandles.find(hh => hh.mesh === hitMesh);
+      if (h) {
+        e.stopPropagation();
+        renderer.domElement.setPointerCapture(e.pointerId);
+        controls.enabled = false;
+        draggingHandle   = h;
+        container.style.cursor = 'grabbing';
+        return;
+      }
+    }
+  }
+
+  if (!editMode) return;
   const g = hitGroup(e.clientX, e.clientY);
   if (!g) return;   // không có object → OrbitControls xử lý bình thường
   e.stopPropagation();
@@ -362,6 +520,12 @@ renderer.domElement.addEventListener('pointerdown', e => {
 });
 
 renderer.domElement.addEventListener('pointerup', () => {
+  if (draggingHandle) {
+    controls.enabled = true;
+    container.style.cursor = '';
+    draggingHandle = null;
+    return;
+  }
   if (!draggingGroup) return;
   controls.enabled = true;     // bật lại orbit
   container.style.cursor = '';
@@ -452,7 +616,7 @@ renderer.domElement.addEventListener('contextmenu', e => {
 // ── Export config.js ──────────────────────────────────────────────────────
 window.exportConfig = function() {
   // Tái tạo config với vị trí hiện tại (đổi sang hệ tọa độ trước origin-shift)
-  const raw = JSON.parse(JSON.stringify(config));
+  const raw = JSON.parse(JSON.stringify(liveConfig));
 
   // Helper: tọa độ (trước origin-shift)
   const toXZ = g => ({
