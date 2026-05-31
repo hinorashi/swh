@@ -191,103 +191,118 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 
 // ── Build scene từ config ─────────────────────────────────────────────────
-const { cx, cz } = buildScene(scene, config);
+const { cx, cz, oz, zShift, configGroups } = buildScene(scene, config);
 
-// ── Palette drag-and-drop + Edit mode + localStorage ─────────────────────
-const STORAGE_KEY  = 'swh_placed_items';
-const placedItems  = [];           // [{type, group}]
+// ── Storage keys ──────────────────────────────────────────────────────────
+const KEY_PLACED    = 'swh_placed_items';      // [{type,x,z}]
+const KEY_OVERRIDES = 'swh_cfg_overrides';     // {id:{x,z}}
+
+// ── State ─────────────────────────────────────────────────────────────────
+const placedItems  = [];     // {type, group} — từ palette
+const cfgGroups    = configGroups;  // {id, group} — từ config (trees v.v.)
 const undoBtn      = document.getElementById('undo-btn');
 const modeBtn      = document.getElementById('mode-btn');
 const container    = document.getElementById('canvas-container');
 const raycaster    = new THREE.Raycaster();
 const groundPlane  = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-// ── localStorage helpers ───────────────────────────────────────────────────
-function saveItems() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(
-    placedItems.map(({ type, group: g }) =>
-      ({ type, x: g.position.x, z: g.position.z }))
+// Tất cả groups có thể kéo (palette + config)
+function allDraggable() {
+  return [...placedItems.map(it => it.group), ...cfgGroups.map(it => it.group)];
+}
+
+// ── localStorage ──────────────────────────────────────────────────────────
+function savePlaced() {
+  localStorage.setItem(KEY_PLACED, JSON.stringify(
+    placedItems.map(({ type, group: g }) => ({ type, x: g.position.x, z: g.position.z }))
   ));
 }
 
-function loadItems() {
+function saveOverrides() {
+  const ov = {};
+  cfgGroups.forEach(({ id, group: g }) => {
+    ov[id] = { x: g.position.x, z: g.position.z };
+  });
+  localStorage.setItem(KEY_OVERRIDES, JSON.stringify(ov));
+}
+
+function loadAll() {
+  // Palette items
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    JSON.parse(raw).forEach(({ type, x, z }) => {
+    const raw = localStorage.getItem(KEY_PLACED);
+    if (raw) JSON.parse(raw).forEach(({ type, x, z }) => {
       const g = placeObject(scene, type, x, z);
       if (g) placedItems.push({ type, group: g });
     });
-    undoBtn.disabled = placedItems.length === 0;
   } catch (_) {}
+  // Config overrides (cây v.v.)
+  try {
+    const ov = JSON.parse(localStorage.getItem(KEY_OVERRIDES) ?? '{}');
+    cfgGroups.forEach(({ id, group: g }) => {
+      if (ov[id]) g.position.set(ov[id].x, 0, ov[id].z);
+    });
+  } catch (_) {}
+  undoBtn.disabled = placedItems.length === 0;
 }
 
 // ── Screen → world (y=0 plane) ────────────────────────────────────────────
 function screenToWorld(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect();
-  const ndc  = new THREE.Vector2(
+  raycaster.setFromCamera(new THREE.Vector2(
     ((clientX - rect.left) / rect.width)  *  2 - 1,
     ((clientY - rect.top)  / rect.height) * -2 + 1
-  );
-  raycaster.setFromCamera(ndc, camera);
+  ), camera);
   const hit = new THREE.Vector3();
   return raycaster.ray.intersectPlane(groundPlane, hit) ? hit : null;
 }
 
-// ── Tìm placed group dưới con trỏ ────────────────────────────────────────
-function meshesOfPlaced() {
-  const out = [];
-  placedItems.forEach(({ group: g }) =>
-    g.traverse(c => { if (c.isMesh) out.push(c); }));
-  return out;
-}
-
-function ownerGroup(mesh) {
-  let p = mesh;
+// ── Hit test: tìm group dưới con trỏ ─────────────────────────────────────
+function hitGroup(clientX, clientY) {
+  const meshes = [];
+  allDraggable().forEach(g => g.traverse(c => { if (c.isMesh) meshes.push(c); }));
+  const rect = renderer.domElement.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(
+    ((clientX - rect.left) / rect.width)  *  2 - 1,
+    ((clientY - rect.top)  / rect.height) * -2 + 1
+  ), camera);
+  const hits = raycaster.intersectObjects(meshes, false);
+  if (!hits.length) return null;
+  let p = hits[0].object;
   while (p) {
-    if (placedItems.some(it => it.group === p)) return p;
+    if (allDraggable().includes(p)) return p;
     p = p.parent;
   }
   return null;
 }
 
-function hitPlacedGroup(clientX, clientY) {
-  const rect = renderer.domElement.getBoundingClientRect();
-  raycaster.setFromCamera(new THREE.Vector2(
-    ((clientX - rect.left) / rect.width) * 2 - 1,
-    ((clientY - rect.top)  / rect.height) * -2 + 1
-  ), camera);
-  const hits = raycaster.intersectObjects(meshesOfPlaced(), false);
-  return hits.length > 0 ? ownerGroup(hits[0].object) : null;
-}
-
-// ── Highlight khi hover / drag ────────────────────────────────────────────
+// ── Highlight ────────────────────────────────────────────────────────────
 let highlighted = null;
 function setHighlight(group, on) {
   if (!group) return;
   group.traverse(c => {
-    if (c.isMesh && c.material) c.material.emissive?.setHex(on ? 0x2a2a00 : 0x000000);
+    if (c.isMesh && c.material?.emissive)
+      c.material.emissive.setHex(on ? 0x2a2a00 : 0x000000);
   });
 }
 
-// ── Edit / View mode ───────────────────────────────────────────────────────
+// ── Edit / View mode ──────────────────────────────────────────────────────
 let editMode = false;
 
 window.toggleEditMode = function() {
   editMode = !editMode;
-  controls.enabled = !editMode;
-  modeBtn.textContent   = editMode ? '👁 Xem (view)' : '✏️ Chỉnh sửa';
+  modeBtn.textContent = editMode ? '👁 Xem (view)' : '✏️ Chỉnh sửa';
   modeBtn.classList.toggle('edit-active', editMode);
   document.body.classList.toggle('edit-mode', editMode);
-  document.querySelector('.pal-hint').textContent =
-    editMode ? 'Kéo item trên scene để di chuyển' : 'Kéo item từ palette xuống đất';
-  if (!editMode && highlighted) {
-    setHighlight(highlighted, false); highlighted = null;
-  }
+  document.getElementById('controls').innerHTML =
+    editMode
+    ? '<h4>✏️ Edit mode</h4>Click trống: xoay/pan<br/>Kéo object: di chuyển<br/>Palette: thả item mới<br/>Scroll: zoom'
+    : '<h4>🖱️ View mode</h4>Chuột trái: Xoay<br/>Chuột phải: Pan<br/>Scroll: Zoom';
+  if (!editMode && highlighted) { setHighlight(highlighted, false); highlighted = null; }
 };
 
-// ── Pointer events: kéo object đã đặt (edit mode) ─────────────────────────
-let draggingGroup = null;
+// ── Pointer drag (edit mode): kéo objects, fallthrough cho OrbitControls ─
+let draggingGroup    = null;
+let draggingIsConfig = false;
 
 renderer.domElement.addEventListener('pointermove', e => {
   if (!editMode) return;
@@ -296,7 +311,7 @@ renderer.domElement.addEventListener('pointermove', e => {
     if (pos) draggingGroup.position.set(pos.x, 0, pos.z);
     return;
   }
-  const g = hitPlacedGroup(e.clientX, e.clientY);
+  const g = hitGroup(e.clientX, e.clientY);
   if (g !== highlighted) {
     setHighlight(highlighted, false);
     setHighlight(g, true);
@@ -307,26 +322,28 @@ renderer.domElement.addEventListener('pointermove', e => {
 
 renderer.domElement.addEventListener('pointerdown', e => {
   if (!editMode || e.button !== 0) return;
-  const g = hitPlacedGroup(e.clientX, e.clientY);
-  if (!g) return;
+  const g = hitGroup(e.clientX, e.clientY);
+  if (!g) return;   // không có object → OrbitControls xử lý bình thường
   e.stopPropagation();
   renderer.domElement.setPointerCapture(e.pointerId);
-  draggingGroup = g;
+  controls.enabled  = false;   // tạm tắt orbit khi đang kéo object
+  draggingGroup     = g;
+  draggingIsConfig  = cfgGroups.some(it => it.group === g);
   setHighlight(g, true);
   container.style.cursor = 'grabbing';
 });
 
-renderer.domElement.addEventListener('pointerup', e => {
+renderer.domElement.addEventListener('pointerup', () => {
   if (!draggingGroup) return;
-  setHighlight(draggingGroup, true);  // keep highlight until mouse moves away
-  draggingGroup = null;
+  controls.enabled = true;     // bật lại orbit
   container.style.cursor = '';
-  saveItems();
+  if (draggingIsConfig) saveOverrides();
+  else                  savePlaced();
+  draggingGroup = null;
 });
 
-// ── HTML Drag-drop từ palette (view mode hoặc luôn) ───────────────────────
+// ── HTML Drag-drop từ palette ─────────────────────────────────────────────
 let dragType = null;
-
 document.querySelectorAll('.pal-item').forEach(el => {
   el.addEventListener('dragstart', e => {
     dragType = el.dataset.type;
@@ -341,7 +358,6 @@ renderer.domElement.addEventListener('dragover', e => {
   e.dataTransfer.dropEffect = 'copy';
   container.classList.add('drop-active');
 });
-
 renderer.domElement.addEventListener('dragleave', () =>
   container.classList.remove('drop-active'));
 
@@ -355,22 +371,22 @@ renderer.domElement.addEventListener('drop', e => {
     if (g) {
       placedItems.push({ type: dragType, group: g });
       undoBtn.disabled = false;
-      saveItems();
+      savePlaced();
     }
   }
   dragType = null;
 });
 
-// ── Undo ──────────────────────────────────────────────────────────────────
+// ── Undo (chỉ palette items) ──────────────────────────────────────────────
 window.undoLast = function() {
   const item = placedItems.pop();
   if (item) scene.remove(item.group);
   undoBtn.disabled = placedItems.length === 0;
-  saveItems();
+  savePlaced();
 };
 
-// ── Load saved items từ localStorage ─────────────────────────────────────
-loadItems();
+// ── Load saved state ──────────────────────────────────────────────────────
+loadAll();
 
 // Đặt camera ban đầu (nhìn phối cảnh)
 camera.position.set(cx + 12, 18, cz + 18);
@@ -380,12 +396,15 @@ controls.update();
 
 // ── Camera presets ────────────────────────────────────────────────────────
 window.setView = function(mode) {
+  const HD = config.land.depth - 2 * config.land.margin;
+  const frontZ = config.building.flipZ ? oz + HD : oz;   // mặt nhà có cửa chính
   if (mode === 'top') {
     camera.position.set(cx, 35, cz + 0.01);
     controls.target.set(cx, 0, cz);
   } else if (mode === 'front') {
-    camera.position.set(cx, 4, config.land.margin - 13);
-    controls.target.set(cx, 3, cz);
+    const dir = config.building.flipZ ? 1 : -1;
+    camera.position.set(cx, 5, frontZ + dir * 14);
+    controls.target.set(cx, 3, frontZ);
   } else {
     camera.position.set(cx + 18, 18, cz + 20);
     controls.target.set(cx, 2, cz);

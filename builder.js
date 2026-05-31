@@ -70,11 +70,14 @@ function buildLand(scene, land) {
   shape.lineTo(0,         depth);
   shape.closePath();
 
+  // originAtBack: dịch toàn bộ đất về z âm để (0,0,0) = góc vuông + cạnh dài
+  const zShift = land.originAtBack ? -land.depth : 0;
+
   const geo  = new THREE.ShapeGeometry(shape);
   const mesh = new THREE.Mesh(geo,
     new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
-  mesh.rotation.x    = Math.PI / 2;   // +PI/2: shape-Y → world+Z (cùng hướng với nhà)
-  mesh.position.y    = -0.02;
+  mesh.rotation.x = Math.PI / 2;
+  mesh.position.set(0, -0.02, zShift);
   mesh.receiveShadow = true;
   scene.add(mesh);
 
@@ -83,7 +86,7 @@ function buildLand(scene, land) {
     new THREE.LineBasicMaterial({ color: borderColor })
   );
   border.rotation.x = Math.PI / 2;
-  border.position.y = 0.01;
+  border.position.set(0, 0.01, zShift);
   scene.add(border);
 }
 
@@ -256,16 +259,16 @@ function buildStair(scene, room, ox, oz, baseY, wallH, totalRise) {
     rx + w / 2, baseY + wallH * 0.45, rz + d / 2));
 }
 
-// ── Cây xanh ─────────────────────────────────────────────────────────────────
-function buildTree(scene, x, z) {
-  scene.add(makeBox(0.2, 1.5, 0.2, 0x8B4513, x, 0.75, z));
+// ── Cây xanh (config) — local-origin, kéo thả được ──────────────────────────
+function buildTreeGroup(g) {
+  g.add(makeBox(0.2, 1.5, 0.2, 0x8B4513, 0, 0.75, 0));
   const crown = new THREE.Mesh(
     new THREE.ConeGeometry(0.7, 1.5, 8),
     new THREE.MeshLambertMaterial({ color: 0x228B22 })
   );
-  crown.position.set(x, 2.2, z);
+  crown.position.set(0, 2.2, 0);
   crown.castShadow = true;
-  scene.add(crown);
+  g.add(crown);
 }
 
 // ── Drag-and-drop: đối tượng đặt thêm vào scene ─────────────────────────────
@@ -398,15 +401,16 @@ function flipHouseZ(floors, HD) {
 export function buildScene(scene, config) {
   const { land, building, floors: rawFloors, trees, scene: sc } = config;
 
-  // ── Tính kích thước nhà an toàn (nằm gọn trong hình thang) ──
-  // Cạnh ngắn ở mặt tiền (z=0); điểm hẹp nhất là z = margin:
-  //   xRight(z) = shortSide + (longSide − shortSide) / depth × z
+  // ── Tính kích thước nhà an toàn ──
   const zFront      = land.margin;
   const xRightFront = land.shortSide + (land.longSide - land.shortSide) / land.depth * zFront;
   const HW = Math.floor((xRightFront - 2 * land.margin) * 10) / 10;
   const HD = land.depth - 2 * land.margin;
   const ox = land.margin;
-  const oz = land.margin;
+
+  // zShift: dịch gốc tọa độ về góc vuông + cạnh dài
+  const zShift = land.originAtBack ? -land.depth : 0;
+  const oz     = land.margin + zShift;
 
   // ── Flip nhà nếu cần ──
   const floors = building.flipZ ? flipHouseZ(rawFloors, HD) : rawFloors;
@@ -424,8 +428,8 @@ export function buildScene(scene, config) {
 
   // ── Sân / đường vào (phía cửa chính) ──
   const driveZ = building.flipZ
-    ? land.depth - land.margin + land.margin / 2   // về phía cạnh dài
-    : land.margin / 2;                             // về phía cạnh ngắn
+    ? oz + HD + land.margin / 2   // phía cạnh dài
+    : oz - land.margin / 2;       // phía cạnh ngắn
   scene.add(makeBox(2.0, 0.05, land.margin, 0xaaaaaa, ox + HW / 2, 0.025, driveZ));
 
   // ── Ánh sáng ──
@@ -485,25 +489,30 @@ export function buildScene(scene, config) {
       ox + HW / 2, baseY + wallH + 0.1, oz + HD / 2, floor.ceilingOpacity));
   });
 
-  // ── Cây ──
-  trees.forEach(t => buildTree(scene, t.x, t.z));
+  // ── Cây (config) — đăng ký group để kéo thả ──
+  const configGroups = [];
+  trees.forEach((t, i) => {
+    const g = new THREE.Group();
+    g.userData.configId = `config-tree-${i}`;
+    g.position.set(t.x, 0, t.z + zShift);
+    buildTreeGroup(g);
+    scene.add(g);
+    configGroups.push({ id: `config-tree-${i}`, group: g });
+  });
 
-  // ── Lưới + Axes với nhãn ──
+  // ── Lưới + Axes tại gốc tọa độ (0,0,0) = góc vuông cạnh dài ──
   const grid = new THREE.GridHelper(
     sc.gridSize, sc.gridDivisions, sc.gridColorCenter, sc.gridColorGrid);
-  grid.position.set(land.longSide / 2, -0.01, land.depth / 2);
+  grid.position.set(land.longSide / 2, -0.01, land.depth / 2 + zShift);
   scene.add(grid);
 
-  // AxesHelper + nhãn chữ (origin đặt ở góc âm để không chồng lên đất)
-  const ax = -1.5, ay = 0, az = -1.5;
   const axLen = 4;
-  const axes = new THREE.AxesHelper(axLen);
-  axes.position.set(ax, ay, az);
+  const axes  = new THREE.AxesHelper(axLen);
+  axes.position.set(0, 0, 0);
   scene.add(axes);
-  // Nhãn trục
-  scene.add(makeAxisLabel('X  →', '#ff5555', ax + axLen + 0.4, ay + 0.5, az));
-  scene.add(makeAxisLabel('Y  ↑', '#55ff55', ax + 0.4,         ay + axLen + 0.6, az));
-  scene.add(makeAxisLabel('Z  ↗', '#5599ff', ax + 0.4,         ay + 0.5, az + axLen + 0.4));
+  scene.add(makeAxisLabel('X →',  '#ff5555',  axLen + 0.4, 0.5, 0));
+  scene.add(makeAxisLabel('Y ↑',  '#55ff55',  0.4, axLen + 0.6, 0));
+  scene.add(makeAxisLabel('Z ↙',  '#5599ff',  0.4, 0.5, -(axLen + 0.4)));
 
-  return { cx: ox + HW / 2, cz: oz + HD / 2, HW, HD };
+  return { cx: ox + HW / 2, cz: oz + HD / 2, HW, HD, oz, zShift, configGroups };
 }

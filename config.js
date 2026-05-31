@@ -50,6 +50,7 @@ export const config = {
     shortSide:   10.8,   // cạnh ngắn (mặt sau,  z = depth)
     depth:       16.7,   // chiều sâu lô đất (= chiều cao hình thang)
     margin:       1.0,   // khoảng cách từ móng nhà đến rìa đất
+    originAtBack: true,  // true → (0,0,0) = góc vuông + cạnh dài; nhà trải về Z âm
     color:       0x2d5a27,
     borderColor: 0xffff00
   },
